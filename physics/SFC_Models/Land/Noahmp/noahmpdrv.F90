@@ -410,7 +410,11 @@ end subroutine noahmpdrv_timestep_init
       sncovr1, qsurf, gflux, drain, evap, hflx, ep, runoff,      &
       cmm, chh, evbs, evcw, sbsno, pah, ecan, etran, edir, snowc,&
       stm, snohf,smcwlt2, smcref2, wet1, t2mmp, q2mp,zvfun,      &
-      ztmax, rca, errmsg, errflg,                                &
+      ztmax, rca,                                                &
+      tagging, wtr_nset, wtr_nlnd, wtr_idx, wtr_species, wtr_kind, &
+      wtr_bulk, wtr_tag_frac, qgrs, wtr_prcp_prv,                &
+      wtr_lnd, wtr_lnd_flx, wtr_evap_lnd,                        &
+      errmsg, errflg,                                            &
       canopy_heat_storage_ccpp,                                  &
       rainfall_ccpp,                                             &
       sw_absorbed_total_ccpp,                                    &
@@ -459,6 +463,11 @@ end subroutine noahmpdrv_timestep_init
   use module_sf_noahmplsm,   only : gfs_stability
   use module_sf_noahmp_glacier
   use noahmp_tables
+
+  use water_tracers_config,  only : wtr_kind_bulk, wtr_species_h2o
+  use water_tracers_utils,   only : wtr_alpha, wtr_alpha_cg, wtr_proc_cond_liq, wtr_proc_dep_ice
+  use water_tracers_land,    only : wtr_lnd_step, wtr_lnd_nflx, wtr_lnd_nkin_soil, wtr_lflx_can, &
+                                    wtr_lflx_tran, wtr_lflx_soil, wtr_lflx_snow
 
   implicit none
       
@@ -654,6 +663,21 @@ end subroutine noahmpdrv_timestep_init
   real(kind=kind_phys), dimension(:)     , intent(out)   :: zvfun      ! 
   real(kind=kind_phys), dimension(:)     , intent(out)   :: ztmax      ! thermal roughness length
   real(kind=kind_phys), dimension(:)     , intent(out)   :: rca        ! total canopy/stomatal resistance (s/m)
+
+  ! water tracers (tagging, isotopes) in the land stores; zero size when tagging is off
+  logical                                  , intent(in)    :: tagging      ! water tracers on/off
+  integer                                  , intent(in)    :: wtr_nset     ! number of water tracer sets
+  integer                                  , intent(in)    :: wtr_nlnd     ! number of land stores (km + 3)
+  integer             , dimension(:,:)     , intent(in)    :: wtr_idx      ! tracer index of (set, phase)
+  integer             , dimension(:)       , intent(in)    :: wtr_species  ! species of each set
+  integer             , dimension(:)       , intent(in)    :: wtr_kind     ! kind of each set (1 bulk, 2 tag)
+  integer             , dimension(:)       , intent(in)    :: wtr_bulk     ! bulk set of each set (0: model water)
+  real(kind=kind_phys)                     , intent(in)    :: wtr_tag_frac ! share of the sources tags get (1; fraction test)
+  real(kind=kind_phys), dimension(:,:,:)   , intent(in)    :: qgrs         ! tracers at the start of the physics step
+  real(kind=kind_phys), dimension(:,:)     , intent(in)    :: wtr_prcp_prv ! tracer precipitation of the last step [m]
+  real(kind=kind_phys), dimension(:,:,:)   , intent(inout) :: wtr_lnd      ! tracer in the land stores [mm]
+  real(kind=kind_phys), dimension(:,:,:)   , intent(inout) :: wtr_lnd_flx  ! tracer land fluxes [mm/s]
+  real(kind=kind_phys), dimension(:,:)     , intent(inout) :: wtr_evap_lnd ! tracer surface upward flux over land [kg kg-1 m s-1]
 
   character(len=*)    ,                    intent(out)   :: errmsg
   integer             ,                    intent(out)   :: errflg
@@ -926,6 +950,12 @@ end subroutine noahmpdrv_timestep_init
   logical               :: is_snowing             ! used for penman calculation
   logical               :: is_freeze_rain         ! used for penman calculation
   integer :: i, k
+
+!  --- water tracers in the land stores (water_tracers_land)
+  integer              :: ws, wb
+  real(kind=kind_phys) :: wl0(km+3), wl1(km+3), wdz(km), wroot(km), wflx(wtr_lnd_nflx, wtr_nset)
+  real(kind=kind_phys) :: wrv(wtr_nset), wrprc(wtr_nset), wasoil(wtr_nset), wrdew(3, wtr_nset), wup(3, wtr_nset)
+  real(kind=kind_phys) :: wgx, wsum, wpprv, wprcp, wes, wqs, wh, wrs, wrhv, wc, wt, wg, wdef
       
 !
 !  --- local derived constants:
@@ -947,6 +977,12 @@ end subroutine noahmpdrv_timestep_init
 !  --- Just return if external land component is activated for two-way interaction
 !
   if (cpllnd .and. cpllnd2atm) return
+
+  if (tagging .and. wtr_nset > 0 .and. wtr_nlnd /= km + 3) then
+    errmsg = 'noahmpdrv_run: water tracers need wtr_nlnd = km + 3 land stores'
+    errflg = 1
+    return
+  end if
 
   do i = 1, im
 
@@ -1114,6 +1150,34 @@ end subroutine noahmpdrv_timestep_init
                                  iopt_snf, iopt_tbot, iopt_stc, iopt_rsf,  &
                                  iopt_soil,iopt_pedo, iopt_crop,iopt_trs,  &
                                  iopt_diag,iopt_z0m)
+
+!
+!  --- water tracers: model land stores before the step (mm: canopy, snow, soil layers, aquifer,
+!      as in Noah-MP's water balance check) and the share of the transpiration taken from
+!      each soil layer (Noah-MP's root uptake btrani, opt_btr = 1 form)
+!
+      if (tagging .and. wtr_nset > 0) then
+        do k = 1, km
+          if (k == 1) then
+            wdz(k) = -zsoil(1)
+          else
+            wdz(k) = zsoil(k-1) - zsoil(k)
+          end if
+        end do
+        wl0(1)      = canopy_liquid + canopy_ice
+        wl0(2)      = snow_water_equiv
+        wl0(3:km+2) = soil_moisture_vol(1:km) * wdz(1:km) * 1000.0
+        wl0(km+3)   = aquifer_water
+        wroot = 0.0
+        if (vegetation_category /= isice_table) then
+          do k = 1, min(parameters%nroot, km)
+            wgx = (soil_liquid_vol(k) - parameters%smcwlt(k)) / (parameters%smcref(k) - parameters%smcwlt(k))
+            wroot(k) = max(1.0e-6_kind_phys, wdz(k) / (-zsoil(parameters%nroot)) * min(1.0_kind_phys, max(0.0_kind_phys, wgx)))
+          end do
+        end if
+        wsum = sum(wroot)
+        if (wsum > 0.0) wroot = wroot / wsum
+      end if
 
       if ( vegetation_category == isice_table )  then
 
@@ -1524,6 +1588,117 @@ end subroutine noahmpdrv_timestep_init
 !
       hflx(i) = hflx(i) / density / con_cp
       evap(i) = evap(i) / density / con_hvap
+
+!
+!  --- water tracers in the land stores (water_tracers_land) and their surface flux.
+!      Each set: precipitation in at the ratio of the last step's tracer precipitation, dew and
+!      frost at the lowest-layer vapour ratio x alpha (liquid / ice), bare-soil evaporation with
+!      the Craig-Gordon alpha (from the species' bulk set: top-soil water and air vapour), the
+!      other fluxes without fractionation.
+!
+      if (tagging .and. wtr_nset > 0) then
+        wl1(1)      = canopy_liquid + canopy_ice
+        wl1(2)      = snow_water_equiv
+        wl1(3:km+2) = soil_moisture_vol(1:km) * wdz(1:km) * 1000.0
+        wl1(km+3)   = aquifer_water
+        if (vegetation_category == isice_table) then
+          wprcp = precipitation_forcing
+        else
+          wprcp = precip_convective + precip_non_convective + precip_sh_convective
+        end if
+        wpprv = (rainc_mp(i) + rainn_mp(i)) * delt * 0.001      ! model precipitation of the last step [m]
+        wes   = fpvs(temperature_ground)
+        wqs   = con_eps*wes / (ps(i) + con_epsm1*wes)
+        wh    = q1(i) / max(wqs, 1.0e-10_kind_phys)                       ! air humidity w.r.t. saturation at the ground
+
+        ! ratios of every set first (the bulk sets' stores are still at the start of the step)
+        do ws = 1, wtr_nset
+          wdef = 0.0
+          if (wtr_kind(ws) == wtr_kind_bulk) wdef = 1.0
+          if (wpprv > 0.0) then
+            wrprc(ws) = wtr_prcp_prv(i,ws) / wpprv
+          else
+            wrprc(ws) = wdef
+          end if
+          if (q1(i) > 0.0) then
+            wrv(ws) = qgrs(i,1,wtr_idx(ws,1)) / q1(i)
+          else
+            wrv(ws) = wdef
+          end if
+          if (temperature_leaf >= 273.15) then
+            wrdew(1,ws) = wrv(ws) * wtr_alpha(wtr_species(ws), wtr_proc_cond_liq, temperature_leaf)
+          else
+            wrdew(1,ws) = wrv(ws) * wtr_alpha(wtr_species(ws), wtr_proc_dep_ice, temperature_leaf)
+          end if
+          wrdew(2,ws) = wrv(ws) * wtr_alpha(wtr_species(ws), wtr_proc_dep_ice, temperature_ground)
+          if (temperature_ground >= 273.15) then
+            wrdew(3,ws) = wrv(ws) * wtr_alpha(wtr_species(ws), wtr_proc_cond_liq, temperature_ground)
+          else
+            wrdew(3,ws) = wrv(ws) * wtr_alpha(wtr_species(ws), wtr_proc_dep_ice, temperature_ground)
+          end if
+          wb = wtr_bulk(ws)
+          if (wb > 0 .and. wl0(3) > 0.0) then
+            wrs = wtr_lnd(i,3,wb) / wl0(3)
+            wasoil(ws) = wtr_alpha_cg(wtr_species(ws), temperature_ground, wh, wrs, wrv(wb), wtr_lnd_nkin_soil)
+          else
+            wasoil(ws) = wtr_alpha_cg(wtr_species(ws), temperature_ground, wh, 0.0_kind_phys, 0.0_kind_phys, &
+                                      wtr_lnd_nkin_soil)
+          end if
+        end do
+
+        ! the land step of every set
+        do ws = 1, wtr_nset
+          wdef = 0.0
+          if (wtr_kind(ws) == wtr_kind_bulk) wdef = 1.0
+          call wtr_lnd_step(km+3, delt, wl0, wl1, wprcp, wrprc(ws), evaporation_canopy, transpiration,   &
+                            evaporation_soil, runoff_surface, runoff_baseflow, wroot, wrdew(1,ws),       &
+                            wrdew(2,ws), wrdew(3,ws), wasoil(ws), wdef, wtr_lnd(i,:,ws), wflx(:,ws))
+          wtr_lnd_flx(i,:,ws) = wflx(:,ws)
+          ! tracer/model ratio of each upward part (canopy, transpiration, ground) of this set
+          wup(:,ws) = 0.0
+          if (evaporation_canopy > 0.0) wup(1,ws) = wflx(wtr_lflx_can,ws) / evaporation_canopy
+          if (transpiration      > 0.0) wup(2,ws) = wflx(wtr_lflx_tran,ws) / transpiration
+          if (evaporation_soil   > 0.0) wup(3,ws) = (wflx(wtr_lflx_soil,ws) + wflx(wtr_lflx_snow,ws)) / evaporation_soil
+        end do
+
+        ! tracer surface flux, in the units of evap: each part as its latent heat flux /
+        ! (density*con_hvap), x the tracer/model ratio of that part. Upward parts: a bulk set its
+        ! own; a tag all parts at the ratio of its bulk set (1: model water) x wtr_tag_frac.
+        ! Dew and frost (a part < 0): every set at its own vapour ratio x alpha.
+        ! H2O sets (bulk and tags) get evap itself (as before).
+        wrhv = 1.0 / (density * con_hvap)
+        do ws = 1, wtr_nset
+          if (wtr_kind(ws) == wtr_kind_bulk) then
+            wc = wup(1,ws)
+            wt = wup(2,ws)
+            wg = wup(3,ws)
+          else
+            wb = wtr_bulk(ws)
+            if (wb > 0) then
+              wc = wup(1,wb)
+              wt = wup(2,wb)
+              wg = wup(3,wb)
+            else
+              wc = 1.0
+              wt = 1.0
+              wg = 1.0
+            end if
+            wc = wc * wtr_tag_frac
+            wt = wt * wtr_tag_frac
+            wg = wg * wtr_tag_frac
+          end if
+          if (evaporation_canopy < 0.0) wc = wrdew(1,ws)
+          if (evaporation_soil < 0.0) then
+            if (wl0(2) > 0.0) then
+              wg = wrdew(2,ws)
+            else
+              wg = wrdew(3,ws)
+            end if
+          end if
+          wtr_evap_lnd(i,ws) = wrhv * (latent_heat_canopy*wc + transpiration_heat*wt + latent_heat_ground*wg)
+          if (wtr_species(ws) == wtr_species_h2o) wtr_evap_lnd(i,ws) = evap(i)
+        end do
+      end if
 
 !
 !  --- calculate potential evaporation using noah code

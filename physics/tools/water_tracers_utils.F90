@@ -27,7 +27,7 @@
 module water_tracers_utils
 
   use machine,        only: kind_phys
-  use water_isotopes, only: wiso_alpl, wiso_alpi
+  use water_isotopes, only: wiso_alpl, wiso_alpi, wiso_get_difrm
 
   implicit none
   private
@@ -38,7 +38,7 @@ module water_tracers_utils
 
   public :: wtr_qmin_ratio
   public :: wtr_transfer, wtr_alpha, wtr_exchange, wtr_net, wtr_sediment, wtr_ratio_limit, wtr_cnv_substep, &
-            wtr_col_ratio
+            wtr_col_ratio, wtr_alpha_cg
   public :: wtr_proc_none, wtr_proc_cond_liq, wtr_proc_dep_ice, wtr_proc_evap_liq, &
             wtr_proc_subl_ice, wtr_proc_freeze, wtr_proc_melt, wtr_proc_sfc_evap,   &
             wtr_proc_seaice_growth
@@ -270,6 +270,38 @@ contains
       wtr_col_ratio = rdef
     end if
   end function wtr_col_ratio
+
+  !> Effective fractionation factor of evaporation from a surface water store (bare soil; later
+  !! open water) into the air, Craig-Gordon (1965). The isotope ratio of the flux is
+  !!   R_E = (1 - k) (R_s/alpha_l(Ts) - h R_v) / (1 - h),   1 - k = (D_i/D)^n
+  !! and the factor returned is R_E/R_s, the alpha of wtr_transfer for that store (the water
+  !! leaving it then has the ratio R_E). h: humidity of the air relative to saturation at Ts;
+  !! n: 0.5 (turbulent) to 1 (diffusive), bare soil about 0.67 (Mathieu & Bariac 1996).
+  !! Near saturation (h >= hmax) the formula divides by almost nothing: equilibrium, 1/alpha_l.
+  !! Also equilibrium where the store has no isotope (R_s <= 0). Kept within [0, 2]: a negative
+  !! R_E (isotope diffusing into the store while water evaporates) gives 0.
+  !! Exactly 1 for H2O (bulk and tags).
+  elemental real(kind_phys) function wtr_alpha_cg(species, ts, h, rs, rv, nkin)
+    integer,         intent(in) :: species  !< species id (1 H2O, 2 HDO, 3 H218O)
+    real(kind_phys), intent(in) :: ts       !< surface temperature (K)
+    real(kind_phys), intent(in) :: h        !< air humidity relative to saturation at ts
+    real(kind_phys), intent(in) :: rs       !< isotope ratio of the surface water store
+    real(kind_phys), intent(in) :: rv       !< isotope ratio of the air vapour
+    real(kind_phys), intent(in) :: nkin     !< kinetic exponent n
+    real(kind_phys), parameter  :: hmax = 0.98_kind_phys
+    real(kind_phys) :: alpeq, hh, re
+
+    wtr_alpha_cg = 1.0_kind_phys
+    if (species <= 1) return
+    alpeq = wiso_alpl(species, ts)
+    hh    = max(h, 0.0_kind_phys)
+    if (hh >= hmax .or. rs <= 0.0_kind_phys) then
+      wtr_alpha_cg = 1.0_kind_phys / alpeq
+      return
+    end if
+    re = wiso_get_difrm(species)**nkin * (rs/alpeq - hh*rv) / (1.0_kind_phys - hh)
+    wtr_alpha_cg = min(2.0_kind_phys, max(0.0_kind_phys, re/rs))
+  end function wtr_alpha_cg
 
   !> Fractionation factor of a process for a species, at temperature temp (K): the alpha
   !! of wtr_transfer for water leaving the source store of that process.

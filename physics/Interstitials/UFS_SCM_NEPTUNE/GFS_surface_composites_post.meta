@@ -1096,6 +1096,21 @@
   type = real
   kind = kind_phys
   intent = in
+[tagging]
+  standard_name = flag_for_water_tracers
+  long_name = master switch for water tracers
+  units = flag
+  dimensions = ()
+  type = logical
+  intent = in
+[wtr_frac_lnd]
+  standard_name = land_weight_of_surface_upward_water_flux_for_water_tracers
+  long_name = weight of the land flux in the composite surface upward water flux
+  units = frac
+  dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = inout
 [errmsg]
   standard_name = ccpp_error_message
   long_name = error message for error handling in CCPP

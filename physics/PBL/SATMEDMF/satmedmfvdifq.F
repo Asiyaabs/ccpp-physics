@@ -103,7 +103,7 @@
      &     index_of_y_wind,index_of_process_pbl,gen_tend,ldiag3d,       &
      &     ten_t, ten_u, ten_v,                                         &
      &     tagging,wtr_nset,wtr_nphase,wtr_kind,wtr_species,wtr_qflx,   &
-     &     wtr_tag_frac,                                                &
+     &     wtr_tag_frac,evap_land,wtr_frac_lnd,wtr_evap_lnd,            &
      &     errmsg,errflg)
 
 !
@@ -180,6 +180,12 @@
      &                       wtr_species(:)
       real(kind=kind_phys), intent(inout) :: wtr_qflx(:,:)
       real(kind=kind_phys), intent(in) :: wtr_tag_frac
+!     land part of the surface flux (Noah-MP): model land flux, its
+!     weight in evap, tracer land flux per set
+      real(kind=kind_phys), intent(in) :: evap_land(:), wtr_frac_lnd(:),&
+     &                                    wtr_evap_lnd(:,:)
+      logical :: wlnd
+      real(kind=kind_phys) :: weo
       integer :: iwv, iwl
       real(kind=kind_phys) :: wflx, wqt, wqm0, wqm1, wtrc, wdql, wdqr
       real(kind=kind_phys) :: wqv(im,km), wql0(im,km), wqs(im,km)
@@ -2528,36 +2534,50 @@ c
       endif
 !
 !     water tracers: surface evaporation into the vapour tracer of each
-!     set (tag source 'surface': all surface evaporation is tagged).
-!     The H2O bulk set gets evap like qv. Dew/frost (evap < 0) takes
-!     vapour from the lowest layer at the set's own ratio (alpha hook):
-!     tags, and isotope bulk sets (their ratio is not 1).
-!     (isotopes: upward evaporation enters at delta = 0 until the
-!     surface step adds Craig-Gordon)
+!     set. The H2O bulk set gets evap like qv. Over land (Noah-MP) every
+!     other set gets its own land flux wtr_evap_lnd (from the land
+!     tracer stores: isotopes with their surface values; tags all of
+!     it; dew at the set's own ratio), except H2O tags, which get evap
+!     like before. The rest of evap (other surfaces, or all of it) as
+!     before: tags get it all; dew/frost (< 0) takes vapour from the
+!     lowest layer at the set's own ratio (alpha hook): tags, and
+!     isotope bulk sets.
+!     (isotopes: evaporation from other surfaces enters at delta = 0
+!     until the ocean and sea-ice steps add Craig-Gordon)
       if (tagging) then
         do n = 1, wtr_nset
           iwv = ntrac1 - wtr_nset*wtr_nphase + (n-1)*wtr_nphase + 1
           is  = (iwv-1) * km
           do i = 1, im
-            if (evap(i) >= 0. .or. (wtr_kind(n) == wtr_kind_bulk
+            wlnd = wtr_frac_lnd(i) > 0. .and.
+     &          wtr_species(n) /= wtr_species_h2o
+            weo = evap(i)
+            if (wlnd) weo = evap(i) - wtr_frac_lnd(i)*evap_land(i)
+            if (weo >= 0. .or. (wtr_kind(n) == wtr_kind_bulk
      &          .and. wtr_species(n) == wtr_species_h2o)) then
-              wflx = evap(i)
-              if (wtr_kind(n) /= wtr_kind_bulk)
-     &          wflx = evap(i)*wtr_tag_frac
+              wflx = weo
+              if (wtr_kind(n) /= wtr_kind_bulk) then
+                wflx = weo*wtr_tag_frac
+              endif
               f2(i,1+is) = q1(i,1,iwv) + dtdz1(i) * wflx
             else
               wtrc = q1(i,1,iwv)
               if (t1(i,1) >= 273.15) then
-                call wtr_transfer(q1(i,1,1), wtrc, -dtdz1(i)*evap(i),
+                call wtr_transfer(q1(i,1,1), wtrc, -dtdz1(i)*weo,
      &               alpha=wtr_alpha(wtr_species(n), wtr_proc_cond_liq,
      &               t1(i,1)))
               else
-                call wtr_transfer(q1(i,1,1), wtrc, -dtdz1(i)*evap(i),
+                call wtr_transfer(q1(i,1,1), wtrc, -dtdz1(i)*weo,
      &               alpha=wtr_alpha(wtr_species(n), wtr_proc_dep_ice,
      &               t1(i,1)))
               endif
               wflx = (wtrc - q1(i,1,iwv)) / dtdz1(i)
               f2(i,1+is) = wtrc
+            endif
+            if (wlnd) then
+              f2(i,1+is) = f2(i,1+is)
+     &                   + dtdz1(i)*wtr_frac_lnd(i)*wtr_evap_lnd(i,n)
+              wflx = wflx + wtr_frac_lnd(i)*wtr_evap_lnd(i,n)
             endif
             wtr_qflx(i,n) = rho_a(i) * wflx
           enddo

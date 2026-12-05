@@ -11,11 +11,14 @@
 !!     wtr_species    = 'H2O'     ! species to track: any of 'H2O', 'HDO', 'H218O'
 !!     wtr_tag_names  = 'COL'     ! one tag set per name (SCM: COL = the column)
 !!     wtr_tag_source = 'surface' ! where tagged water enters (per tag)
+!!     wtr_tag_isotopes = .true.  ! .false.: tags for H2O only, isotope species get only their bulk set
 !!     wtr_bulk_check = .true.    ! H2O bulk set, must equal the model water exactly
 !!     wtr_init_tags  = 'zero'    ! initial tags: 'zero' | 'bulk' | 'fraction'
 !!     wtr_init_frac  = 0.5       ! initial tag fraction for wtr_init_tags = 'fraction'
 !!     wtr_tag_moisten = .false.  ! test mode: tags also get the forcing moistening (with
 !!                                ! wtr_init_tags = 'bulk', every tag must then equal the bulk set)
+!!     wtr_lnd_init_dD   = 0.     ! initial delta D of the land water (Noah-MP stores), permil
+!!     wtr_lnd_init_d18O = 0.     ! initial delta 18O of the land water, permil
 !!   /
 !!
 !! Each set holds one tracer per water phase (qv, ql, qi, qr, qs, qg). Sets, in order:
@@ -64,6 +67,8 @@ module water_tracers_config
      character(len=16)  :: init_tags  = 'zero'
      real(kind_phys)    :: init_frac  = 0.5_kind_phys
      logical            :: tag_moisten = .false.
+     logical            :: tag_isotopes = .true.  !< isotope species also get the tag sets
+     real(kind_phys)    :: lnd_init_delta(wtr_max_species) = 0.0_kind_phys  !< initial land water delta (permil), per species id
   end type wtr_config_type
 
 contains
@@ -83,11 +88,13 @@ contains
     logical            :: wtr_bulk_check
     character(len=16)  :: wtr_init_tags
     real(kind_phys)    :: wtr_init_frac
-    logical            :: wtr_tag_moisten
+    logical            :: wtr_tag_moisten, wtr_tag_isotopes
+    real(kind_phys)    :: wtr_lnd_init_dD, wtr_lnd_init_d18O
     integer            :: unit, ios
 
     namelist /water_tracer_nml/ tagging, wtr_species, wtr_tag_names, wtr_tag_source, &
-                                wtr_bulk_check, wtr_init_tags, wtr_init_frac, wtr_tag_moisten
+                                wtr_bulk_check, wtr_init_tags, wtr_init_frac, wtr_tag_moisten, &
+                                wtr_lnd_init_dD, wtr_lnd_init_d18O, wtr_tag_isotopes
 
     errmsg = ''
     errflg = 0
@@ -102,6 +109,9 @@ contains
     wtr_init_tags     = 'zero'
     wtr_init_frac     = 0.5_kind_phys
     wtr_tag_moisten   = .false.
+    wtr_tag_isotopes  = .true.
+    wtr_lnd_init_dD   = 0.0_kind_phys
+    wtr_lnd_init_d18O = 0.0_kind_phys
 
     if (present(lines)) then
        read(lines, nml=water_tracer_nml, iostat=ios)
@@ -142,6 +152,14 @@ contains
     cfg%init_tags  = adjustl(wtr_init_tags)
     cfg%init_frac  = wtr_init_frac
     cfg%tag_moisten = wtr_tag_moisten
+    cfg%tag_isotopes = wtr_tag_isotopes
+    cfg%lnd_init_delta(wtr_species_hdo)   = wtr_lnd_init_dD
+    cfg%lnd_init_delta(wtr_species_h218o) = wtr_lnd_init_d18O
+    if (wtr_lnd_init_dD <= -1000.0_kind_phys .or. wtr_lnd_init_d18O <= -1000.0_kind_phys) then
+       errmsg = 'water_tracers_config: wtr_lnd_init_dD and wtr_lnd_init_d18O must be > -1000 permil'
+       errflg = 1
+       return
+    end if
 
     select case (trim(cfg%init_tags))
     case ('zero', 'bulk')
@@ -237,7 +255,7 @@ contains
     if (.not. cfg%tagging) return
     do s = 1, cfg%nspecies
        if (has_bulk_set(cfg, cfg%species(s))) wtr_nset = wtr_nset + 1
-       wtr_nset = wtr_nset + cfg%ntags
+       wtr_nset = wtr_nset + ntags_of(cfg, cfg%species(s))
     end do
   end function wtr_nset
 
@@ -247,6 +265,14 @@ contains
     ! isotopes always need their bulk set; for H2O it is the optional check set
     has_bulk_set = (species /= wtr_species_h2o) .or. cfg%bulk_check
   end function has_bulk_set
+
+  !> Number of tag sets of a species: all tags for H2O; for isotopes only with tag_isotopes
+  pure integer function ntags_of(cfg, species)
+    type(wtr_config_type), intent(in) :: cfg
+    integer,               intent(in) :: species
+    ntags_of = cfg%ntags
+    if (species /= wtr_species_h2o .and. .not. cfg%tag_isotopes) ntags_of = 0
+  end function ntags_of
 
   !> Per set: name (e.g. H2O, H2O_COL), species id, kind (bulk/tag), and the set index of
   !! the bulk set of the same species (0: the model water itself, for H2O tags without check set)
@@ -267,7 +293,7 @@ contains
           set_kind(iset)    = wtr_kind_bulk
           set_bulk(iset)    = iset
        end if
-       do t = 1, cfg%ntags
+       do t = 1, ntags_of(cfg, cfg%species(s))
           iset = iset + 1
           set_name(iset)    = trim(wtr_species_names(cfg%species(s))) // '_' // trim(cfg%tag_names(t))
           set_species(iset) = cfg%species(s)

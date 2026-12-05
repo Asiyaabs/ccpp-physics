@@ -864,6 +864,30 @@
   type = real
   kind = kind_phys
   intent = in
+[evap_land]
+  standard_name = kinematic_surface_upward_latent_heat_flux_over_land
+  long_name = kinematic surface upward latent heat flux over land
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_frac_lnd]
+  standard_name = land_weight_of_surface_upward_water_flux_for_water_tracers
+  long_name = weight of the land flux in the composite surface upward water flux
+  units = frac
+  dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_evap_lnd]
+  standard_name = kinematic_surface_upward_water_flux_of_water_tracers_over_land
+  long_name = kinematic surface upward water flux of each water tracer set over land
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = in
 [errmsg]
   standard_name = ccpp_error_message
   long_name = error message for error handling in CCPP

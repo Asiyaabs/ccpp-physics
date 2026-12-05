@@ -4,6 +4,8 @@
   dependencies = ../../../tools/funcphys.f90,../../../hooks/machine.F
   dependencies = module_sf_noahmp_glacier.F90,module_sf_noahmplsm.F90,noahmp_tables.f90
   dependencies = ../Noah/set_soilveg.f
+  dependencies = ../../../tools/water_tracers_config.F90,../../../tools/water_isotopes.F90,../../../tools/water_tracers_utils.F90
+  dependencies = ../../../tools/water_tracers_land.F90
 
 ########################################################################
 [ccpp-arg-table]
@@ -1595,6 +1597,103 @@
   type = real
   kind = kind_phys
   intent = out
+[tagging]
+  standard_name = flag_for_water_tracers
+  long_name = master switch for water tracers
+  units = flag
+  dimensions = ()
+  type = logical
+  intent = in
+[wtr_nset]
+  standard_name = number_of_water_tracer_sets
+  long_name = number of water tracer sets (0 if tagging is off)
+  units = count
+  dimensions = ()
+  type = integer
+  intent = in
+[wtr_nlnd]
+  standard_name = number_of_water_tracer_land_stores
+  long_name = number of land water stores of the water tracers (canopy, snow, soil layers, aquifer)
+  units = count
+  dimensions = ()
+  type = integer
+  intent = in
+[wtr_idx]
+  standard_name = index_of_water_tracers_in_tracer_concentration_array
+  long_name = tracer index of each water tracer set and phase
+  units = index
+  dimensions = (number_of_water_tracer_sets,number_of_water_tracer_phases)
+  type = integer
+  intent = in
+[wtr_species]
+  standard_name = species_of_water_tracer_sets
+  long_name = species of each water tracer set (1 H2O, 2 HDO, 3 H218O)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_kind]
+  standard_name = kind_of_water_tracer_sets
+  long_name = kind of each water tracer set (1 bulk, 2 tag)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_bulk]
+  standard_name = bulk_set_of_water_tracer_sets
+  long_name = bulk set of each water tracer set (0 means the model water)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_tag_frac]
+  standard_name = fraction_of_water_sources_given_to_water_tracer_tags
+  long_name = share of the water sources that tags get (1; wtr_init_frac in the fraction test)
+  units = frac
+  dimensions = ()
+  type = real
+  kind = kind_phys
+  intent = in
+[qgrs]
+  standard_name = physics_timestep_initial_tracer_concentration
+  long_name = model layer mean tracer concentration at the beginning of the physics timestep
+  units = kg kg-1
+  dimensions = (horizontal_loop_extent,vertical_layer_dimension,number_of_tracers)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_prcp_prv]
+  standard_name = lwe_thickness_of_precipitation_amount_of_water_tracers_on_previous_timestep
+  long_name = precipitation of each water tracer set in the previous time step
+  units = m
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_lnd]
+  standard_name = water_tracers_in_land_water_stores
+  long_name = water of each water tracer set in the land stores (canopy, snow, soil layers, aquifer)
+  units = mm
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_land_stores,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = inout
+[wtr_lnd_flx]
+  standard_name = land_water_fluxes_of_water_tracers
+  long_name = land water fluxes of each water tracer set (canopy evap, transpiration, soil evap, snow sublimation, dew, runoff, precipitation)
+  units = mm s-1
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_land_fluxes,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = inout
+[wtr_evap_lnd]
+  standard_name = kinematic_surface_upward_water_flux_of_water_tracers_over_land
+  long_name = kinematic surface upward water flux of each water tracer set over land
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = inout
 [errmsg]
   standard_name = ccpp_error_message
   long_name = error message for error handling in CCPP

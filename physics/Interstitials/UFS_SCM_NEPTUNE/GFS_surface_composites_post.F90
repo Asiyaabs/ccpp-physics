@@ -33,7 +33,7 @@ contains
       tprcp_lnd, tprcp_ice, evap, evap_wat, evap_lnd, evap_ice, hflx, hflx_wat, hflx_lnd, hflx_ice, hflx_fire, evap_fire,         &
       qss, qss_wat, qss_lnd, qss_ice, tsfc, tsfco, tsfcl, tsfc_wat, tisfc, hice, cice, tiice,                                     &
       sigmaf, zvfun, lheatstrg, h0facu, h0facs, hflxq, hffac, stc, lkm, iopt_lake, iopt_lake_clm, use_lake_model,                                                               &
-      grav, prsik1, prslk1, prslki, z1, ztmax_wat, ztmax_lnd, ztmax_ice, huge, errmsg, errflg)
+      grav, prsik1, prslk1, prslki, z1, ztmax_wat, ztmax_lnd, ztmax_ice, huge, tagging, wtr_frac_lnd, errmsg, errflg)
 
       implicit none
 
@@ -69,6 +69,10 @@ contains
       real(kind=kind_phys),                 intent(in   ) :: grav
       real(kind=kind_phys), dimension(:),   intent(in   ) :: prsik1, prslk1, prslki, z1
       real(kind=kind_phys), dimension(:),   intent(in   ) :: ztmax_wat, ztmax_lnd, ztmax_ice
+
+      ! Water tracers: weight of the land flux in the composite evap
+      logical,                              intent(in   ) :: tagging
+      real(kind=kind_phys), dimension(:),   intent(inout) :: wtr_frac_lnd
 
       character(len=*), intent(out) :: errmsg
       integer,          intent(out) :: errflg
@@ -309,6 +313,18 @@ contains
       endif fractional_grid
 
       ! --- compositing done
+
+      ! --- water tracers: evap = wtr_frac_lnd*evap_lnd + the other surfaces (as composited above)
+      if (tagging) then
+        do i = 1, im
+          wtr_frac_lnd(i) = zero
+          if (frac_grid) then
+            if (dry(i)) wtr_frac_lnd(i) = landfrac(i)
+          else if (use_lake_model(i) <= 0 .and. islmsk(i) == 1) then
+            wtr_frac_lnd(i) = one
+          end if
+        end do
+      end if
 
    contains
 

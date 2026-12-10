@@ -19,6 +19,8 @@
 !!                                ! wtr_init_tags = 'bulk', every tag must then equal the bulk set)
 !!     wtr_lnd_init_dD   = 0.     ! initial delta D of the land water (Noah-MP stores), permil
 !!     wtr_lnd_init_d18O = 0.     ! initial delta 18O of the land water, permil
+!!     wtr_ocn_dD   = 0.          ! delta D of the ocean surface water (Craig-Gordon), permil
+!!     wtr_ocn_d18O = 0.          ! delta 18O of the ocean surface water, permil
 !!   /
 !!
 !! Each set holds one tracer per water phase (qv, ql, qi, qr, qs, qg). Sets, in order:
@@ -69,6 +71,7 @@ module water_tracers_config
      logical            :: tag_moisten = .false.
      logical            :: tag_isotopes = .true.  !< isotope species also get the tag sets
      real(kind_phys)    :: lnd_init_delta(wtr_max_species) = 0.0_kind_phys  !< initial land water delta (permil), per species id
+     real(kind_phys)    :: ocn_delta(wtr_max_species) = 0.0_kind_phys       !< ocean (and sea ice) water delta (permil), per species id
   end type wtr_config_type
 
 contains
@@ -90,11 +93,13 @@ contains
     real(kind_phys)    :: wtr_init_frac
     logical            :: wtr_tag_moisten, wtr_tag_isotopes
     real(kind_phys)    :: wtr_lnd_init_dD, wtr_lnd_init_d18O
+    real(kind_phys)    :: wtr_ocn_dD, wtr_ocn_d18O
     integer            :: unit, ios
 
     namelist /water_tracer_nml/ tagging, wtr_species, wtr_tag_names, wtr_tag_source, &
                                 wtr_bulk_check, wtr_init_tags, wtr_init_frac, wtr_tag_moisten, &
-                                wtr_lnd_init_dD, wtr_lnd_init_d18O, wtr_tag_isotopes
+                                wtr_lnd_init_dD, wtr_lnd_init_d18O, wtr_tag_isotopes, &
+                                wtr_ocn_dD, wtr_ocn_d18O
 
     errmsg = ''
     errflg = 0
@@ -112,6 +117,8 @@ contains
     wtr_tag_isotopes  = .true.
     wtr_lnd_init_dD   = 0.0_kind_phys
     wtr_lnd_init_d18O = 0.0_kind_phys
+    wtr_ocn_dD        = 0.0_kind_phys
+    wtr_ocn_d18O      = 0.0_kind_phys
 
     if (present(lines)) then
        read(lines, nml=water_tracer_nml, iostat=ios)
@@ -157,6 +164,13 @@ contains
     cfg%lnd_init_delta(wtr_species_h218o) = wtr_lnd_init_d18O
     if (wtr_lnd_init_dD <= -1000.0_kind_phys .or. wtr_lnd_init_d18O <= -1000.0_kind_phys) then
        errmsg = 'water_tracers_config: wtr_lnd_init_dD and wtr_lnd_init_d18O must be > -1000 permil'
+       errflg = 1
+       return
+    end if
+    cfg%ocn_delta(wtr_species_hdo)   = wtr_ocn_dD
+    cfg%ocn_delta(wtr_species_h218o) = wtr_ocn_d18O
+    if (wtr_ocn_dD <= -1000.0_kind_phys .or. wtr_ocn_d18O <= -1000.0_kind_phys) then
+       errmsg = 'water_tracers_config: wtr_ocn_dD and wtr_ocn_d18O must be > -1000 permil'
        errflg = 1
        return
     end if

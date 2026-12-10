@@ -4,6 +4,7 @@
   type = scheme
   dependencies_path = ../../
   dependencies = hooks/machine.F,SFC_Layer/UFS/sfc_diff.f
+  dependencies = tools/water_tracers_config.F90,tools/water_tracers_utils.F90,tools/water_isotopes.F90
 
 ########################################################################
 [ccpp-arg-table]
@@ -1108,6 +1109,81 @@
   long_name = weight of the land flux in the composite surface upward water flux
   units = frac
   dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = inout
+[wtr_nset]
+  standard_name = number_of_water_tracer_sets
+  long_name = number of water tracer sets
+  units = count
+  dimensions = ()
+  type = integer
+  intent = in
+[wtr_idx]
+  standard_name = index_of_water_tracers_in_tracer_concentration_array
+  long_name = tracer index of each water tracer set and phase
+  units = index
+  dimensions = (number_of_water_tracer_sets,number_of_water_tracer_phases)
+  type = integer
+  intent = in
+[wtr_species]
+  standard_name = species_of_water_tracer_sets
+  long_name = species of each water tracer set (1 H2O, 2 HDO, 3 H218O)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_kind]
+  standard_name = kind_of_water_tracer_sets
+  long_name = kind of each water tracer set (1 bulk, 2 tag)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_bulk]
+  standard_name = bulk_set_of_water_tracer_sets
+  long_name = bulk set of each water tracer set (0 means the model water)
+  units = index
+  dimensions = (number_of_water_tracer_sets)
+  type = integer
+  intent = in
+[wtr_tag_frac]
+  standard_name = fraction_of_water_sources_given_to_water_tracer_tags
+  long_name = share of the water sources that tags get (1; wtr_init_frac in the fraction test)
+  units = frac
+  dimensions = ()
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_ocn_r]
+  standard_name = isotope_ratio_of_ocean_water_for_water_tracer_sets
+  long_name = isotope ratio relative to VSMOW of the ocean surface water for each water tracer set (1 for H2O)
+  units = 1
+  dimensions = (number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = in
+[qgrs]
+  standard_name = physics_timestep_initial_tracer_concentration
+  long_name = model layer mean tracer concentration
+  units = kg kg-1
+  dimensions = (horizontal_loop_extent,vertical_layer_dimension,number_of_tracers)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_frac_wat]
+  standard_name = water_and_sea_ice_weight_of_surface_upward_water_flux_for_water_tracers
+  long_name = weight of the open-water and sea-ice flux in the composite surface upward water flux
+  units = frac
+  dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = inout
+[wtr_evap_wat]
+  standard_name = kinematic_surface_upward_water_flux_of_water_tracers_over_water_and_sea_ice
+  long_name = kinematic surface upward water flux of each water tracer set over open water and sea ice
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_sets)
   type = real
   kind = kind_phys
   intent = inout

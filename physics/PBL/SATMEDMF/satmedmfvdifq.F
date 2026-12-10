@@ -104,6 +104,7 @@
      &     ten_t, ten_u, ten_v,                                         &
      &     tagging,wtr_nset,wtr_nphase,wtr_kind,wtr_species,wtr_qflx,   &
      &     wtr_tag_frac,evap_land,wtr_frac_lnd,wtr_evap_lnd,            &
+     &     wtr_frac_wat,wtr_evap_wat,                                   &
      &     errmsg,errflg)
 
 !
@@ -184,7 +185,11 @@
 !     weight in evap, tracer land flux per set
       real(kind=kind_phys), intent(in) :: evap_land(:), wtr_frac_lnd(:),&
      &                                    wtr_evap_lnd(:,:)
-      logical :: wlnd
+!     open-water and sea-ice part (isotope sets): its weight in evap,
+!     tracer flux per set (GFS_surface_composites_post)
+      real(kind=kind_phys), intent(in) :: wtr_frac_wat(:),
+     &                                    wtr_evap_wat(:,:)
+      logical :: wlnd, wwat
       real(kind=kind_phys) :: weo
       integer :: iwv, iwl
       real(kind=kind_phys) :: wflx, wqt, wqm0, wqm1, wtrc, wdql, wdqr
@@ -2542,8 +2547,11 @@ c
 !     before: tags get it all; dew/frost (< 0) takes vapour from the
 !     lowest layer at the set's own ratio (alpha hook): tags, and
 !     isotope bulk sets.
-!     (isotopes: evaporation from other surfaces enters at delta = 0
-!     until the ocean and sea-ice steps add Craig-Gordon)
+!     Over open water and sea ice every isotope set gets its own flux
+!     wtr_evap_wat (Craig-Gordon ocean evaporation, sea-ice
+!     sublimation at the ocean ratio, dew at the set's own ratio).
+!     Without it (no GFS_surface_composites_post, e.g. prescribed
+!     fluxes) evaporation enters isotope sets at delta = 0 as before.
       if (tagging) then
         do n = 1, wtr_nset
           iwv = ntrac1 - wtr_nset*wtr_nphase + (n-1)*wtr_nphase + 1
@@ -2551,9 +2559,14 @@ c
           do i = 1, im
             wlnd = wtr_frac_lnd(i) > 0. .and.
      &          wtr_species(n) /= wtr_species_h2o
+            wwat = wtr_frac_wat(i) > 0. .and.
+     &          wtr_species(n) /= wtr_species_h2o
             weo = evap(i)
             if (wlnd) weo = evap(i) - wtr_frac_lnd(i)*evap_land(i)
-            if (weo >= 0. .or. (wtr_kind(n) == wtr_kind_bulk
+            if (wwat) then
+              wflx = wtr_frac_wat(i)*wtr_evap_wat(i,n)
+              f2(i,1+is) = q1(i,1,iwv) + dtdz1(i) * wflx
+            elseif (weo >= 0. .or. (wtr_kind(n) == wtr_kind_bulk
      &          .and. wtr_species(n) == wtr_species_h2o)) then
               wflx = weo
               if (wtr_kind(n) /= wtr_kind_bulk) then

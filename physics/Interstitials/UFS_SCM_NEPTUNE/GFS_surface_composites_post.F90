@@ -8,6 +8,11 @@ module GFS_surface_composites_post
    ! For consistent calculations of composite surface properties
    use sfc_diff, only: stability
 
+   ! Water tracers: isotope surface flux over open water and sea ice
+   use water_tracers_config, only: wtr_kind_bulk, wtr_species_h2o
+   use water_tracers_utils,  only: wtr_alpha, wtr_alpha_cg, wtr_proc_cond_liq, wtr_proc_dep_ice
+   use water_isotopes,       only: wiso_kmol
+
    implicit none
 
    private
@@ -33,7 +38,9 @@ contains
       tprcp_lnd, tprcp_ice, evap, evap_wat, evap_lnd, evap_ice, hflx, hflx_wat, hflx_lnd, hflx_ice, hflx_fire, evap_fire,         &
       qss, qss_wat, qss_lnd, qss_ice, tsfc, tsfco, tsfcl, tsfc_wat, tisfc, hice, cice, tiice,                                     &
       sigmaf, zvfun, lheatstrg, h0facu, h0facs, hflxq, hffac, stc, lkm, iopt_lake, iopt_lake_clm, use_lake_model,                                                               &
-      grav, prsik1, prslk1, prslki, z1, ztmax_wat, ztmax_lnd, ztmax_ice, huge, tagging, wtr_frac_lnd, errmsg, errflg)
+      grav, prsik1, prslk1, prslki, z1, ztmax_wat, ztmax_lnd, ztmax_ice, huge, tagging, wtr_frac_lnd,  &
+      wtr_nset, wtr_idx, wtr_species, wtr_kind, wtr_bulk, wtr_tag_frac, wtr_ocn_r, qgrs, wtr_frac_wat, wtr_evap_wat,  &
+      errmsg, errflg)
 
       implicit none
 
@@ -73,6 +80,15 @@ contains
       ! Water tracers: weight of the land flux in the composite evap
       logical,                              intent(in   ) :: tagging
       real(kind=kind_phys), dimension(:),   intent(inout) :: wtr_frac_lnd
+      ! Water tracers: isotope sets' flux over open water (Craig-Gordon) and sea ice, and its weight
+      integer,                              intent(in   ) :: wtr_nset
+      integer,              dimension(:,:), intent(in   ) :: wtr_idx
+      integer,              dimension(:),   intent(in   ) :: wtr_species, wtr_kind, wtr_bulk
+      real(kind=kind_phys),                 intent(in   ) :: wtr_tag_frac
+      real(kind=kind_phys), dimension(:),   intent(in   ) :: wtr_ocn_r
+      real(kind=kind_phys), dimension(:,:,:), intent(in ) :: qgrs
+      real(kind=kind_phys), dimension(:),   intent(inout) :: wtr_frac_wat
+      real(kind=kind_phys), dimension(:,:), intent(inout) :: wtr_evap_wat
 
       character(len=*), intent(out) :: errmsg
       integer,          intent(out) :: errflg
@@ -85,12 +101,19 @@ contains
       real(kind=kind_phys) :: lnzorll, lnzorli, lnzorlo
 !
       real(kind=kind_phys) :: tem1, tem2, gdx
+      ! water tracers
+      real(kind=kind_phys) :: wcice(im)
+      real(kind=kind_phys) :: wo, wi, wq0, wrho, wh, wakin, wrv, wrb, wflo, wfli, walp
+      integer              :: n, nb
       real(kind=kind_phys), parameter :: z0lo=0.1, z0up=1.0
 !
 
       ! Initialize CCPP error handling variables
       errmsg = ''
       errflg = 0
+
+      ! --- water tracers: sea-ice fraction as used by the compositing below
+      if (tagging) wcice(:) = cice(1:im)
 
       ! --- generate ocean/land/ice composites
 
@@ -323,6 +346,72 @@ contains
           else if (use_lake_model(i) <= 0 .and. islmsk(i) == 1) then
             wtr_frac_lnd(i) = one
           end if
+        end do
+
+        ! --- water tracers, isotope sets: flux of the open-water and sea-ice part of evap.
+        ! Weights wo, wi as in the compositing above (wcice: cice before it). wtr_evap_wat is the
+        ! flux per unit of that part, wtr_frac_wat its weight (as wtr_evap_lnd, wtr_frac_lnd).
+        ! Open water: Craig-Gordon with the ocean ratio wtr_ocn_r, the skin temperature and
+        ! humidity of sfc_nst, the lowest-layer vapour ratio of the species' bulk set and the
+        ! wind-dependent kinetic factor (Merlivat & Jouzel 1979). Sea ice: sublimation without
+        ! fractionation, at the ocean ratio. Tags: upward parts at the bulk set's ratio (all of
+        ! the surface evaporation). Dew and frost: every set at its own lowest-layer ratio x alpha
+        ! (liquid / ice by the air temperature, as the dew path in satmedmfvdifq).
+        ! H2O sets are not filled (satmedmfvdifq gives them evap, unchanged).
+        do i = 1, im
+          wo = zero ; wi = zero
+          if (frac_grid) then
+            wi = wcice(i) * (one - landfrac(i))
+            wo = max(zero, one - landfrac(i) - wi)
+          else if (use_lake_model(i) > 0) then
+            if (frac_ice .and. icy(i)) then
+              wi = wcice(i) ; wo = one - wcice(i)
+            else
+              wo = one
+            end if
+          else if (islmsk(i) == 0) then
+            wo = one
+          else if (islmsk(i) == 2) then
+            wi = wcice(i) ; wo = one - wcice(i)
+          end if
+          wtr_frac_wat(i) = wo + wi
+          if (wo + wi <= zero) cycle
+          wq0  = max(q1(i), qmin)
+          wrho = prsl1(i) / (rd*t1(i)*(one + rvrdm1*wq0))
+          wh   = zero
+          if (qss_wat(i) > zero) wh = wq0 / qss_wat(i)
+          do n = 1, wtr_nset
+            if (wtr_species(n) == wtr_species_h2o) cycle
+            nb = n
+            if (wtr_kind(n) /= wtr_kind_bulk) nb = wtr_bulk(n)
+            wrv = zero ; wrb = zero
+            if (q1(i) > zero) then
+              wrv = qgrs(i,1,wtr_idx(n,1))  / q1(i)
+              wrb = qgrs(i,1,wtr_idx(nb,1)) / q1(i)
+            end if
+            if (t1(i) >= 273.15_kind_phys) then
+              walp = wtr_alpha(wtr_species(n), wtr_proc_cond_liq, t1(i))
+            else
+              walp = wtr_alpha(wtr_species(n), wtr_proc_dep_ice, t1(i))
+            end if
+            ! open water
+            if (evap_wat(i) > zero) then
+              wakin = wiso_kmol(wtr_species(n), wrho, z1(i), max(uustar_wat(i), 0.01_kind_phys))
+              wflo  = evap_wat(i) * wtr_ocn_r(n) * wtr_alpha_cg(wtr_species(n), tsfc_wat(i), wh,  &
+                      wtr_ocn_r(n), wrb, zero, akin=wakin)
+              if (wtr_kind(n) /= wtr_kind_bulk) wflo = wflo * wtr_tag_frac
+            else
+              wflo  = evap_wat(i) * wrv * walp
+            end if
+            ! sea ice
+            if (evap_ice(i) > zero) then
+              wfli = evap_ice(i) * wtr_ocn_r(n)
+              if (wtr_kind(n) /= wtr_kind_bulk) wfli = wfli * wtr_tag_frac
+            else
+              wfli = evap_ice(i) * wrv * walp
+            end if
+            wtr_evap_wat(i,n) = (wo*wflo + wi*wfli) / (wo + wi)
+          end do
         end do
       end if
 

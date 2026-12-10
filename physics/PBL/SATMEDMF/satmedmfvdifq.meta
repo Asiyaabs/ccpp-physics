@@ -888,6 +888,22 @@
   type = real
   kind = kind_phys
   intent = in
+[wtr_frac_wat]
+  standard_name = water_and_sea_ice_weight_of_surface_upward_water_flux_for_water_tracers
+  long_name = weight of the open-water and sea-ice flux in the composite surface upward water flux
+  units = frac
+  dimensions = (horizontal_loop_extent)
+  type = real
+  kind = kind_phys
+  intent = in
+[wtr_evap_wat]
+  standard_name = kinematic_surface_upward_water_flux_of_water_tracers_over_water_and_sea_ice
+  long_name = kinematic surface upward water flux of each water tracer set over open water and sea ice
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_loop_extent,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+  intent = in
 [errmsg]
   standard_name = ccpp_error_message
   long_name = error message for error handling in CCPP

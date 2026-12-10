@@ -281,15 +281,18 @@ contains
   !! Also equilibrium where the store has no isotope (R_s <= 0). Kept within [0, 2]: a negative
   !! R_E (isotope diffusing into the store while water evaporates) gives 0.
   !! Exactly 1 for H2O (bulk and tags).
-  elemental real(kind_phys) function wtr_alpha_cg(species, ts, h, rs, rv, nkin)
+  !! akin (optional): the kinetic factor 1 - k itself, used instead of (D_i/D)^n (ocean:
+  !! wind-dependent Merlivat & Jouzel 1979, wiso_kmol).
+  elemental real(kind_phys) function wtr_alpha_cg(species, ts, h, rs, rv, nkin, akin)
     integer,         intent(in) :: species  !< species id (1 H2O, 2 HDO, 3 H218O)
     real(kind_phys), intent(in) :: ts       !< surface temperature (K)
     real(kind_phys), intent(in) :: h        !< air humidity relative to saturation at ts
     real(kind_phys), intent(in) :: rs       !< isotope ratio of the surface water store
     real(kind_phys), intent(in) :: rv       !< isotope ratio of the air vapour
     real(kind_phys), intent(in) :: nkin     !< kinetic exponent n
+    real(kind_phys), intent(in), optional :: akin  !< kinetic factor 1 - k (replaces (D_i/D)^n)
     real(kind_phys), parameter  :: hmax = 0.98_kind_phys
-    real(kind_phys) :: alpeq, hh, re
+    real(kind_phys) :: alpeq, hh, re, fk
 
     wtr_alpha_cg = 1.0_kind_phys
     if (species <= 1) return
@@ -299,7 +302,12 @@ contains
       wtr_alpha_cg = 1.0_kind_phys / alpeq
       return
     end if
-    re = wiso_get_difrm(species)**nkin * (rs/alpeq - hh*rv) / (1.0_kind_phys - hh)
+    if (present(akin)) then
+      fk = akin
+    else
+      fk = wiso_get_difrm(species)**nkin
+    end if
+    re = fk * (rs/alpeq - hh*rv) / (1.0_kind_phys - hh)
     wtr_alpha_cg = min(2.0_kind_phys, max(0.0_kind_phys, re/rs))
   end function wtr_alpha_cg
 
